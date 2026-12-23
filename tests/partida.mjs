@@ -1,0 +1,70 @@
+// Joga partidas de verdade entre dois navegadores (celular e computador) num servidor local.
+import http from 'node:http'; import { readFileSync, existsSync, mkdirSync } from 'node:fs'; import { extname } from 'node:path';
+import assert from 'node:assert/strict'; import { Aedes } from 'aedes'; import { WebSocketServer, createWebSocketStream } from 'ws'; import { chromium } from 'playwright-core';
+const shots = process.env.SHOTS; if (shots) mkdirSync(shots, { recursive: true });
+const aedes = await Aedes.createBroker(), mq = http.createServer(); 
+const wss = new WebSocketServer({ server: mq, handleProtocols: () => 'mqtt' }); wss.on('connection', (s, r) => aedes.handle(createWebSocketStream(s), r)); mq.listen(8899);
+const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const web = http.createServer((q, r) => { const f = '.test' + (q.url.split('?')[0] === '/' ? '/index.html' : q.url); if (!existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[extname(f)] || '' }); r.end(readFileSync(f)); }).listen(8898);
+const br = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errs = [], URL0 = 'http://127.0.0.1:8898/';
+async function dev(name, o) { const c = await br.newContext({ reducedMotion: 'reduce', ...o }), p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('console', m => m.type() === 'error' && errs.push(name + ': ' + m.text())); p.who = name; return p; }
+const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.jpg`, type: 'jpeg', quality: 80 });
+const moves = p => p.evaluate(() => __x.S.moves.join(' '));
+const ply = (p, n) => p.waitForFunction(n => __x.S.moves.length === n, n);
+async function tap(p, sq) { const [x, y] = await p.evaluate(s => __x.screen(s), sq); p.touch ? await p.touchscreen.tap(x, y) : await p.mouse.click(x, y); }
+async function mv(p, m) { const n = await p.evaluate(() => __x.S.moves.length); await tap(p, m.slice(0, 2)); await tap(p, m.slice(2, 4)); await ply(p, n + 1); }
+try {
+  const a = await dev('celular', { viewport: { width: 390, height: 780 }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true }); a.touch = true;
+  const b = await dev('computador', { viewport: { width: 1280, height: 760 } });
+  await a.goto(URL0); await shot(a, '1-home-cel');
+  await a.click('#create'); assert(await a.isVisible('#home'), 'sem nome não cria');
+  await a.fill('#name', 'Vini'); await a.click('#create'); await a.waitForSelector('#lobby:not([hidden])');
+  const code = await a.textContent('#bigcode'); assert.match(code, /^[BCDFGHJKMNPQRSTVWXZ]{5}$/); await shot(a, '2-lobby-cel');
+  await b.goto(URL0); await b.fill('#name', 'Primo'); await b.click('#avatars button:nth-child(3)'); await b.fill('#code', code.toLowerCase()); await shot(b, '3-home-pc'); await b.click('#joinform button');
+  for (const p of [a, b]) await p.waitForSelector('#game:not([hidden])');
+  const sides = async () => { const w = await a.evaluate(() => (__x.S.first + __x.S.g) % 2 === __x.seat); return w ? [a, b] : [b, a]; };
+  let [w, k] = await sides(); await a.waitForTimeout(300); await shot(a, '4-jogo-cel'); await shot(b, '4-jogo-pc');
+  await tap(k, 'e7'); await tap(k, 'e5'); assert.equal(await moves(k), '', 'fora da vez não joga');
+  await tap(w, 'e2'); await tap(w, 'e5'); assert.equal(await moves(w), '', 'lance ilegal não passa');
+  // roque, en passant e capturas
+  const g1 = 'e2e4 a7a6 e4e5 d7d5 e5d6 c7d6 g1f3 b8c6 f1c4 g8f6'.split(' ');
+  for (let i = 0; i < g1.length; i++) { await mv(i % 2 ? k : w, g1[i]); await ply(i % 2 ? w : k, i + 1); }
+  await tap(w, 'b1'); await w.waitForTimeout(200); await shot(w, '5-selecionada');
+  await mv(w, 'e1g1'); await ply(k, 11); assert.equal(await moves(a), await moves(b));
+  // reação e dica
+  await w.click('#emo'); await w.click('#emos button:nth-child(4)'); await k.waitForSelector('.fly.them');
+  await k.click('#hint'); await k.waitForTimeout(200); assert.equal(await k.textContent('#hintn'), '2'); await shot(k, '6-dica');
+  // recarregar volta pra mesma partida
+  await k.reload(); await k.waitForFunction(() => window.__x?.S?.moves.length === 11); 
+  // cair a internet, jogar e voltar
+  await k.context().setOffline(true); await mv(k, 'h7h6'); await k.context().setOffline(false); await ply(w, 12);
+  // adversário fechado: jogada fica guardada
+  await k.goto('about:blank'); await mv(w, 'd2d4'); await k.goto(URL0 + '#' + code); await k.waitForFunction(() => window.__x?.S?.moves.length === 13);
+  // terceiro aparelho escolhe quem é
+  const c = await dev('outro', { viewport: { width: 700, height: 360 } }); await c.goto(URL0); await c.fill('#name', 'Vini'); await c.fill('#code', code); await c.click('#joinform button');
+  await c.waitForSelector('#who:not([hidden])'); await c.click('#whobtns button:first-child'); await c.waitForSelector('#game:not([hidden])'); await c.waitForTimeout(300); await shot(c, '7-deitado');
+  assert.equal(await moves(c), await moves(a)); await c.context().close();
+  // desistir
+  await k.click('#menu'); await k.click('#quit'); await k.click('#sureyes'); for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])');
+  assert.equal(await w.textContent('#endt'), 'Você venceu!'); assert.equal(await k.textContent('#endt'), 'Quase!'); await shot(w, '8-venceu');
+  // revanche troca as cores
+  await a.click('#again'); await b.waitForSelector('#rmnote:not([hidden])'); await b.click('#again');
+  for (const p of [a, b]) await p.waitForFunction(() => __x.S.g === 1 && __x.S.moves.length === 0);
+  const [w2, k2] = await sides(); assert.equal(w2, k); assert.equal(await w.textContent('#score'), '1 x 0'); w = w2; k = k2;
+  // promoção e mate
+  await w.click('#view'); await k.click('#view');
+  const g2 = 'h2h4 g7g5 h4g5 h7h6 g5h6 a7a6 h6h7 a6a5'.split(' ');
+  for (let i = 0; i < g2.length; i++) { await mv(i % 2 ? k : w, g2[i]); await ply(i % 2 ? w : k, i + 1); }
+  await shot(w, '9-de-cima'); await tap(w, 'h7'); await tap(w, 'g8'); await w.waitForSelector('#promo:not([hidden])'); await w.click('[data-p=q]'); await ply(k, 9);
+  assert((await moves(k)).endsWith('h7g8q')); await mv(k, 'a5a4'); await ply(w, 10); await shot(k, '10-promovida');
+  await w.click('#menu'); await w.click('#quit'); await w.click('#sureyes'); for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])');
+  await a.click('#again'); await b.click('#again'); for (const p of [a, b]) await p.waitForFunction(() => __x.S.g === 2);
+  [w, k] = await sides(); const g3 = 'f2f3 e7e5 g2g4 d8h4'.split(' '); for (let i = 0; i < 4; i++) { await mv(i % 2 ? k : w, g3[i]); await ply(i % 2 ? w : k, i + 1); }
+  for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])'); assert.match(await k.textContent('#ends'), /Xeque-mate/); await shot(w, '11-mate');
+  await a.click('#end [data-home]'); await shot(a, '12-home-xp'); assert.notEqual(await a.textContent('#xptext'), '0 de 100 XP');
+  const over = await a.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert(over <= 0, 'sem rolagem lateral');
+  // código que não existe
+  await a.fill('#code', 'ZZZZZ'); await a.click('#joinform button'); await a.waitForSelector('#nofind:not([hidden])');
+  const real = errs.filter(e => !/ERR_INTERNET_DISCONNECTED|WebSocket/.test(e)); assert.deepEqual(real, []); console.log('OK: tudo passou');
+} catch (e) { console.error(e, errs); process.exitCode = 1; } finally { await br.close(); process.exit(); }

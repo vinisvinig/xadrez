@@ -20,7 +20,7 @@ const TIP = {
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const GLY = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
 const EMO = ['👏', '😂', '😮', '🔥', '😭', '👑'];
-const HINTS = 3;
+const HINTS = 5;
 
 let myId = store.get('id'); if (!myId) { myId = crypto.randomUUID(); store.set('id', myId); }
 let me = store.get('me') || { name: '', av: 0 };
@@ -96,7 +96,11 @@ function findSeat() {
 const persist = () => { store.set('state_' + code, S); store.set('room', code); };
 function commit(next) { S = advance(next); persist(); render(); room?.publish(); }
 
+let lastRaw = '';
 function onState(raw) {
+  const text = JSON.stringify(raw);
+  if (S && text === lastRaw && text === JSON.stringify(S)) return;
+  lastRaw = text;
   const inc = validate(raw); if (!inc) return;
   clearTimeout(notFound); $('#nofind').hidden = true;
   let next = S ? merge(S, inc) : inc;
@@ -139,7 +143,7 @@ function render() {
   if (seat < 0) return;
   if (!everFull) { everFull = true; show('game'); modal(null); }
   const mine = colorOf(S, seat), other = S.seats[1 - seat], self = S.seats[seat];
-  try { board ||= new Board3D($('#board'), onTap); }
+  try { board ||= new Board3D($('#board'), { onTap, choices }); }
   catch { $('#board').innerHTML = '<p class="nogl">Este aparelho não consegue mostrar 3D. Tenta outro navegador.</p>'; return; }
   const key = S.g + ':' + seat, prev = shown;
   const step = prev && prev.key === key && S.moves.length === prev.n + 1;
@@ -173,24 +177,26 @@ function marks() {
   if (hintSq) hintSq.forEach(sq => L.push({ sq, kind: 'hint' }));
   if (sel) {
     L.push({ sq: sel, kind: 'sel' });
-    new Set(chess.moves({ square: sel, verbose: true }).map(m => m.to + (m.captured ? 'x' : ''))).forEach(t => L.push({ sq: t.slice(0, 2), kind: t[2] ? 'ring' : 'dot' }));
+    new Set(chess.moves({ square: sel, verbose: true }).map(m => m.to + (m.captured ? 'x' : ''))).forEach(t => L.push({ sq: t.slice(0, 2), kind: t[2] ? 'take' : 'move' }, { sq: t.slice(0, 2), kind: t[2] ? 'ring' : 'dot' }));
   }
   board.mark(L);
 }
-function onTap({ piece, square }) {
+// O que dá pra tocar agora: minhas peças e, com uma escolhida, as casas aonde ela vai.
+function choices() {
+  if (!S || ended || !$('#veil').hidden || outcome(S, chess) || chess.turn() !== colorOf(S, seat)) return { owns: [], targets: [] };
+  return {
+    owns: chess.board().flat().filter(p => p && p.color === chess.turn()).map(p => p.square),
+    targets: sel ? [...new Set(chess.moves({ square: sel, verbose: true }).map(m => m.to))] : [],
+  };
+}
+function onTap(sq, own) {
   if (!S || ended || outcome(S, chess)) return;
-  const mine = colorOf(S, seat);
-  if (chess.turn() !== mine) { say(`Agora é a vez de ${S.seats[1 - seat].name}.`); return; }
-  const legal = sel ? chess.moves({ square: sel, verbose: true }) : [];
-  const own = sq => sq && chess.get(sq)?.color === mine;
-  // vale primeiro a peça que o dedo tocou, depois a casa do chão
-  const target = [piece, square].find(sq => legal.some(m => m.to === sq));
-  if (target && !(own(piece) && piece !== sel)) return play(sel, target, legal);
-  const pick = own(piece) ? piece : own(square) ? square : null;
-  if (!pick || pick === sel) { sel = null; board.select(null); marks(); return; }
-  sel = pick; board.select(pick); marks(); snd.play('tap');
-  const n = chess.moves({ square: pick }).length;
-  say(n ? TIP[chess.get(pick).type] : chess.isCheck() ? 'Seu rei está em xeque! Essa peça não ajuda agora.' : 'Essa peça está sem saída agora. Tenta outra!');
+  if (chess.turn() !== colorOf(S, seat)) { say(`Agora é a vez de ${S.seats[1 - seat].name}.`); return; }
+  if (sq && !own && sel) return play(sel, sq, chess.moves({ square: sel, verbose: true }));
+  if (!sq || sq === sel) { sel = null; board.select(null); marks(); return; }
+  sel = sq; board.select(sq); marks(); snd.play('tap');
+  const n = chess.moves({ square: sq }).length;
+  say(n ? TIP[chess.get(sq).type] : chess.isCheck() ? 'Seu rei está em xeque! Essa peça não ajuda agora.' : 'Essa peça está sem saída agora. Tenta outra!');
 }
 function play(from, to, legal) {
   const go = p => { modal(null); sel = null; commit({ ...S, moves: [...S.moves, from + to + (p || '')] }); };
@@ -215,14 +221,19 @@ function react(m, mine) {
 function say(t) { const e = $('#say'); e.textContent = t; const p = $('#bubble'); p.classList.remove('bop'); void p.offsetWidth; p.classList.add('bop'); }
 function fly(t, them) { const e = document.createElement('span'); e.className = 'fly' + (them ? ' them' : ''); e.textContent = t; e.setAttribute('aria-hidden', 'true'); $('#stage').append(e); setTimeout(() => e.remove(), 1900); }
 
-const hintKey = () => `hints_${code}_${S.g}`;
-const hintN = () => store.get(hintKey()) ?? HINTS;
+const hintKey = () => `dicas_usadas_${code}_${S.g}`;
+const hintN = () => Math.max(0, HINTS - (store.get(hintKey()) || 0));
 const hintsLeft = () => { $('#hintn').textContent = hintN(); };
-$('#hint').onclick = () => {
+$('#hint').onclick = async () => {
   if (!S || !hintN() || chess.turn() !== colorOf(S, seat)) return;
-  if (!hintSq) { store.set(hintKey(), hintN() - 1); hintsLeft(); const m = bestMove(chess.fen()); if (!m) return; hintSq = [m.from, m.to]; }
+  if (!hintSq) {
+    const at = [code, S.g, S.moves.length].join(); $('#hint').disabled = true; say('Deixa eu pensar...');
+    const m = await bestMove(chess.fen());
+    if (!S || at !== [code, S.g, S.moves.length].join() || !m) return;
+    store.set(hintKey(), HINTS - hintN() + 1); hintsLeft(); hintSq = [m.from, m.to]; $('#hint').disabled = false;
+  }
   sel = null; board.select(null); marks(); board.jump(hintSq[0]); snd.play('pop');
-  say(`Que tal mexer ${THE[chess.get(hintSq[0]).type]} pra casa azul?`);
+  say(`Que tal mexer ${THE[chess.get(hintSq[0]).type]} pra casa rosa?`);
 };
 $('#view').onclick = () => { if (board && S) { const top = board.moved ? board.top : !board.top; board.view(colorOf(S, seat), top); $('#view .lb').textContent = top ? 'Ver em 3D' : 'Ver de cima'; } };
 EMO.forEach((e, i) => { const b = document.createElement('button'); b.textContent = e; b.setAttribute('aria-label', 'Mandar ' + e); b.onclick = () => { room?.event({ k: 'emo', i: seat, e: i }); fly(e, false); snd.play('pop'); $('#emos').hidden = true; $('#emo').setAttribute('aria-expanded', false); }; $('#emos').append(b); });
@@ -288,4 +299,4 @@ function boot() {
   if (c.length === CODE_LEN) { $('#code').value = c; if (me.name) enter(c, false); else { $('#name').focus(); toast('Escreve seu nome pra entrar na partida'); } }
 }
 document.fonts?.load('700 40px "Baloo 2"').finally(boot);
-if (__DEBUG__) window.__x = { screen: s => board.screen(s), get S() { return S; }, get seat() { return seat; }, get board() { return board; } };
+if (__DEBUG__) window.__x = { screen: s => board.screen(s), get S() { return S; }, get seat() { return seat; }, get board() { return board; }, get room() { return room; } };

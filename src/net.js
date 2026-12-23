@@ -21,19 +21,31 @@ export class Room {
     this.clients = [];
     this.closed = false;
     this.onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
-      this.clients.forEach(c => { if (!c.connected && !c.disconnecting) c.reconnect(); });
-      this.event({ k: 'hello' });
+      if (document.visibilityState !== 'visible') { this.hiddenAt = Date.now(); return; }
+      // O celular mata a conexão em segundo plano sem avisar a página: ao voltar, abre outra.
+      if (this.hiddenAt && Date.now() - this.hiddenAt > 2000) this.connect(); else this.event({ k: 'hello' });
+      this.hiddenAt = 0;
     };
+    this.onNet = () => this.connect();
   }
   async open() {
     const { key, topic } = await derive(this.code);
     if (this.closed) return;
     this.key = key; this.topic = topic;
+    document.addEventListener('visibilitychange', this.onVisible);
+    addEventListener('online', this.onNet);
+    this.connect();
+  }
+  connect() {
+    if (this.closed || !this.key) return;
+    const topic = this.topic;
+    this.clients.forEach(c => c.end(true));
+    this.clients = [];
+    this.status();
     for (const url of BROKERS) {
       const c = mqtt.connect(url, {
         protocolVersion: 5, clientId: 'xdz_' + this.sid + Math.random().toString(36).slice(2, 6),
-        clean: true, keepalive: 15, reconnectPeriod: 3000, connectTimeout: 8000,
+        clean: true, keepalive: 15, reconnectPeriod: 1500, connectTimeout: 8000,
       });
       this.clients.push(c);
       c.on('connect', () => {
@@ -48,7 +60,6 @@ export class Room {
       c.on('error', () => this.status());
       c.on('message', (t, payload) => this.receive(t, payload));
     }
-    document.addEventListener('visibilitychange', this.onVisible);
   }
   status() { if (!this.closed) this.onStatus(this.clients.some(c => c.connected)); }
   async receive(t, payload) {
@@ -80,6 +91,7 @@ export class Room {
   close() {
     this.closed = true;
     document.removeEventListener('visibilitychange', this.onVisible);
+    removeEventListener('online', this.onNet);
     this.clients.forEach(c => c.end(true));
   }
 }

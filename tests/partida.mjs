@@ -5,7 +5,7 @@ const shots = process.env.SHOTS; if (shots) mkdirSync(shots, { recursive: true }
 const aedes = await Aedes.createBroker(), mq = http.createServer(); 
 const wss = new WebSocketServer({ server: mq, handleProtocols: () => 'mqtt' }); wss.on('connection', (s, r) => aedes.handle(createWebSocketStream(s), r)); mq.listen(8899);
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const web = http.createServer((q, r) => { const f = '.test' + (q.url.split('?')[0] === '/' ? '/index.html' : q.url); if (!existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[extname(f)] || '' }); r.end(readFileSync(f)); }).listen(8898);
+const web = http.createServer((q, r) => { const u = q.url.split('?')[0], f = '.test' + (u === '/' ? '/index.html' : u); if (!existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[extname(f)] || '' }); r.end(readFileSync(f)); }).listen(8898);
 const br = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errs = [], URL0 = 'http://127.0.0.1:8898/';
 async function dev(name, o) { const c = await br.newContext({ reducedMotion: 'reduce', ...o }), p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', e => errs.push(name + ': ' + e.message)); p.on('console', m => m.type() === 'error' && errs.push(name + ': ' + m.text())); p.who = name; return p; }
@@ -16,6 +16,7 @@ async function tap(p, sq) { const [x, y] = await p.evaluate(s => __x.screen(s), 
 async function mv(p, m) { const n = await p.evaluate(() => __x.S.moves.length); await tap(p, m.slice(0, 2)); await tap(p, m.slice(2, 4)); await ply(p, n + 1); }
 try {
   const a = await dev('celular', { viewport: { width: 390, height: 780 }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true }); a.touch = true;
+  if (process.env.SLOW) await (await a.context().newCDPSession(a)).send('Emulation.setCPUThrottlingRate', { rate: +process.env.SLOW });
   const b = await dev('computador', { viewport: { width: 1280, height: 760 } });
   await a.goto(URL0); await shot(a, '1-home-cel');
   await a.click('#create'); assert(await a.isVisible('#home'), 'sem nome não cria');
@@ -34,7 +35,7 @@ try {
   await mv(w, 'e1g1'); await ply(k, 11); assert.equal(await moves(a), await moves(b));
   // reação e dica
   await w.click('#emo'); await w.click('#emos button:nth-child(4)'); await k.waitForSelector('.fly.them');
-  await k.click('#hint'); await k.waitForTimeout(200); assert.equal(await k.textContent('#hintn'), '2'); await shot(k, '6-dica');
+  await k.click('#hint'); await k.waitForFunction(() => /casa rosa/.test(document.querySelector('#say').textContent)); assert.equal(await k.textContent('#hintn'), '4'); await shot(k, '6-dica');
   // recarregar volta pra mesma partida
   await k.reload(); await k.waitForFunction(() => window.__x?.S?.moves.length === 11); 
   // cair a internet, jogar e voltar
@@ -45,6 +46,19 @@ try {
   const c = await dev('outro', { viewport: { width: 700, height: 360 } }); await c.goto(URL0); await c.fill('#name', 'Vini'); await c.fill('#code', code); await c.click('#joinform button');
   await c.waitForSelector('#who:not([hidden])'); await c.click('#whobtns button:first-child'); await c.waitForSelector('#game:not([hidden])'); await c.waitForTimeout(300); await shot(c, '7-deitado');
   assert.equal(await moves(c), await moves(a)); await c.context().close();
+  // toque torto (quase meia casa fora) e arrastar também valem
+  const near = async (p, sq, dx) => { const [x, y] = await p.evaluate(s => __x.screen(s), sq), [x2] = await p.evaluate(s => __x.screen(s), 'b4'), [x3] = await p.evaluate(s => __x.screen(s), 'c4'); return [x + Math.abs(x3 - x2) * dx, y]; };
+  const hit = async (p, [x, y]) => p.touch ? p.touchscreen.tap(x, y) : p.mouse.click(x, y);
+  await hit(k, await near(k, 'b7', .35)); await hit(k, await near(k, 'b5', .4)); await ply(w, 14); assert((await moves(w)).endsWith('b7b5'));
+  if (b === w) { const [x, y] = await near(b, 'd4', 0), [X, Y] = await near(b, 'd5', .2); await b.mouse.move(x, y); await b.mouse.down(); await b.mouse.move((x + X) / 2, (y + Y) / 2 - 6, { steps: 4 }); await b.mouse.move(X, Y, { steps: 4 }); await b.mouse.up(); await ply(a, 15); assert((await moves(a)).endsWith('d4d5')); console.log('arrastar: ok'); }
+  // o celular descarta o 3D em segundo plano: tem que voltar a desenhar
+  const ink = () => a.evaluate(() => { const g = __x.board.renderer.getContext(), d = new Uint8Array(4); __x.board.frame(); g.readPixels(g.drawingBufferWidth / 2, g.drawingBufferHeight / 2, 1, 1, g.RGBA, g.UNSIGNED_BYTE, d); return d[3]; });
+  await a.evaluate(async () => { const x = __x.board.renderer.getContext().getExtension('WEBGL_lose_context'); x.loseContext(); await new Promise(r => setTimeout(r, 200)); let n = 0; const B = __x.board, old = B.frame; B.frame = function () { n++; old.call(this); }; x.restoreContext(); await new Promise(r => setTimeout(r, 500)); delete B.frame; window.__redrew = n > 0; });
+  assert(await a.evaluate(() => __redrew), 'redesenha sozinho depois de perder o 3D'); assert.equal(await ink(), 255);
+  // conexão morta sem aviso + volta do segundo plano: reconecta
+  await a.evaluate(async () => { const r = __x.room; r.clients.forEach(c => { c.removeAllListeners('message'); }); r.hiddenAt = Date.now() - 5000; document.dispatchEvent(new Event('visibilitychange')); });
+  const n0 = await b.evaluate(() => __x.S.moves.length), turnB = await b.evaluate(() => /Sua vez/.test(document.querySelector('#turn').textContent));
+  if (turnB) { await mv(b, b === w ? 'a2a3' : 'a6a5'); await ply(a, n0 + 1); }
   // desistir
   await k.click('#menu'); await k.click('#quit'); await k.click('#sureyes'); for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])');
   assert.equal(await w.textContent('#endt'), 'Você venceu!'); assert.equal(await k.textContent('#endt'), 'Quase!'); await shot(w, '8-venceu');

@@ -19,9 +19,11 @@ function search(c, depth, a, b) {
   for (const m of ms) { c.move(m); const s = -search(c, depth - 1, -b, -a); c.undo(); if (s > a) a = s; if (a >= b) break; }
   return a;
 }
-export function bestMove(fen) {
-  const c = new Chess(fen); let best = null, a = -1e9;
+// Devolve a tela a cada pouquinho, pra não congelar celular mais lento.
+export async function bestMove(fen) {
+  const c = new Chess(fen); let best = null, a = -1e9, t = performance.now();
   for (const m of c.moves({ verbose: true }).sort((x, y) => (V[y.captured] || 0) - (V[x.captured] || 0))) {
+    if (performance.now() - t > 12) { await new Promise(r => setTimeout(r)); t = performance.now(); }
     c.move(m); const s = -search(c, 1, -1e9, -a); c.undo(); if (s > a) { a = s; best = m; }
   }
   return best;

@@ -14,3 +14,8 @@ await build({
 copyFileSync('src/index.html', out + '/index.html');
 writeFileSync(out + '/icon.svg', pipoca.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
 writeFileSync(out + '/.nojekyll', '');
+// Cópia em docs/: o link funciona com o Pages apontado para a raiz ou para /docs.
+if (!test) {
+  mkdirSync('docs', { recursive: true });
+  for (const f of ['index.html', 'app.js', 'app.css', 'baloo-2-latin-wght-normal.woff2', 'icon.svg', '.nojekyll']) copyFileSync(f, 'docs/' + f);
+}

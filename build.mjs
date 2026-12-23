@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { copyFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { pipoca } from './src/pipoca.js';
-const test = process.argv.includes('--test'), out = test ? '.test' : 'docs';
+const test = process.argv.includes('--test'), out = test ? '.test' : '.';
 mkdirSync(out, { recursive: true });
 await build({
   entryPoints: { app: 'src/main.js' }, bundle: true, minify: !test, format: 'esm', target: 'es2022', outdir: out,

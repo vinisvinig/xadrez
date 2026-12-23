@@ -6,7 +6,7 @@ Xadrez 3D para duas pessoas, cada uma no seu celular ou computador. Uma cria a p
 
 ## Como funciona
 
-- O site é estático e fica em `docs/`, publicado pelo GitHub Pages.
+- O site é estático e fica na raiz do repositório (`index.html`, `app.js`, `app.css`), publicado pelo GitHub Pages. O código de verdade está em `src/`.
 - As jogadas passam por três servidores MQTT públicos e gratuitos (EMQX, HiveMQ e Mosquitto) ao mesmo tempo. Basta um funcionar. Tudo vai cifrado com uma chave tirada do código da partida.
 - A partida fica guardada nos dois aparelhos, então dá para fechar e voltar depois.
 - XP, nível, sequência e missões ficam só no aparelho de cada um.
@@ -19,4 +19,4 @@ npm run build
 npm test
 ```
 
-`npm run build` gera `docs/`. O teste joga partidas entre dois navegadores e precisa do Chrome (`CHROME=/caminho/do/chrome npm test`).
+`npm run build` gera os arquivos da raiz. O teste joga partidas entre dois navegadores e precisa do Chrome (`CHROME=/caminho/do/chrome npm test`).

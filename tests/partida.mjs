@@ -18,7 +18,14 @@ try {
   const a = await dev('celular', { viewport: { width: 390, height: 780 }, deviceScaleFactor: 1.5, hasTouch: true, isMobile: true }); a.touch = true;
   if (process.env.SLOW) await (await a.context().newCDPSession(a)).send('Emulation.setCPUThrottlingRate', { rate: +process.env.SLOW });
   const b = await dev('computador', { viewport: { width: 1280, height: 760 } });
-  await a.goto(URL0); await shot(a, '1-home-cel');
+  await a.goto(URL0);
+  // zerar geral: apaga partida e XP antigos, mantém nome, e só uma vez
+  await a.evaluate(() => { localStorage.clear(); localStorage.setItem('xdz_me', '{"name":"Velho","av":2}'); localStorage.setItem('xdz_progress', '{"xp":500,"wins":9}'); localStorage.setItem('xdz_room', '"BCDFG"'); localStorage.setItem('xdz_state_BCDFG', '{}'); localStorage.setItem('outro-site', '1'); });
+  await a.reload(); await a.waitForSelector('#home:not([hidden])');
+  assert.deepEqual(await a.evaluate(() => Object.keys(localStorage).sort()), ['outro-site', 'xdz_id', 'xdz_me', 'xdz_reset']); assert.equal(await a.textContent('#xptext'), '0 de 100 XP'); assert.equal(await a.inputValue('#name'), 'Velho');
+  await a.evaluate(() => localStorage.setItem('xdz_progress', '{"xp":40}')); await a.reload(); await a.waitForSelector('#home:not([hidden])'); assert.equal(await a.textContent('#xptext'), '40 de 100 XP');
+  await a.evaluate(() => { localStorage.removeItem('xdz_progress'); localStorage.removeItem('xdz_me'); }); await a.reload();
+  await shot(a, '1-home-cel');
   await a.click('#create'); assert(await a.isVisible('#home'), 'sem nome não cria');
   await a.fill('#name', 'Vini'); await a.click('#create'); await a.waitForSelector('#lobby:not([hidden])');
   const code = await a.textContent('#bigcode'); assert.match(code, /^[BCDFGHJKMNPQRSTVWXZ]{5}$/); await shot(a, '2-lobby-cel');

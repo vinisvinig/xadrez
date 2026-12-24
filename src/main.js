@@ -22,6 +22,14 @@ const GLY = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
 const EMO = ['👏', '😂', '😮', '🔥', '😭', '👑'];
 const HINTS = 5;
 
+// Zerar geral: mude este valor e cada aparelho apaga partidas e XP uma única vez, ao abrir.
+// (mude junto a versão em net.js, pra partidas antigas não voltarem pela rede)
+const RESET = '2026-12-24';
+if (store.get('reset') !== RESET) {
+  try { Object.keys(localStorage).filter(k => /^xdz_(progress$|room$|state_|seat_|dicas_usadas_|hints_)/.test(k)).forEach(k => localStorage.removeItem(k)); } catch { /* sem armazenamento */ }
+  store.set('reset', RESET);
+}
+
 let myId = store.get('id'); if (!myId) { myId = crypto.randomUUID(); store.set('id', myId); }
 let me = store.get('me') || { name: '', av: 0 };
 let room = null, code = null, S = null, seat = -1, chess = replay([]), shown = null;

@@ -10,16 +10,16 @@
 <meta property="og:title" content="Xadrez dos Primos">
 <meta property="og:description" content="Vem jogar xadrez comigo!">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="app.css?v=a62555ec">
+<link rel="stylesheet" href="app.css?v=2b6ee034">
 </head>
 <body>
 <main id="home" class="screen" hidden><div class="in">
   <header class="hero"><span class="pipoca"></span><h1>Xadrez dos Primos</h1></header>
   <section class="stack">
-    <div><label for="name">Seu nome</label><input type="text" id="name" maxlength="14" autocomplete="nickname" placeholder="Como te chamam?"><div id="avatars" role="group" aria-label="Escolha seu bicho"></div></div>
+    <div><label for="name">Seu nome</label><input type="text" id="name" maxlength="14" autocomplete="nickname" placeholder="Como te chamam?"><div id="avatars" class="avatars" role="group" aria-label="Escolha seu bicho"></div></div>
     <button class="btn white" id="resume">Continuar a última partida</button>
     <button class="btn sun" id="create">Criar partida</button>
-    <form id="joinform"><input type="text" id="code" aria-label="Código da partida" placeholder="Tenho um código" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"><button class="btn">Entrar</button></form>
+    <form id="joinform"><input type="text" id="code" aria-label="Código da partida" placeholder="Tenho um código" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9"><button class="btn" id="join">Entrar</button></form>
   </section>
   <section class="prog">
     <div class="lv"><b id="lvl">1</b><div class="row"><strong>Seu nível</strong><span id="xptext"></span></div><span class="bar" id="xpbar"><i></i></span></div>
@@ -28,6 +28,12 @@
     <button class="link mute" style="justify-self:start"></button>
   </section>
 </div></main>
+
+<main id="invite" class="screen" hidden><form class="in" id="inviteform">
+  <span class="pipoca"></span><h1>Te chamaram pra jogar!</h1><p>Partida <strong id="invcode"></strong></p>
+  <div class="fields"><label for="invname">Seu nome</label><input type="text" id="invname" maxlength="14" autocomplete="nickname" placeholder="Como te chamam?" enterkeyhint="go"><div class="avatars" role="group" aria-label="Escolha seu bicho"></div></div>
+  <button class="btn sun">Entrar na partida</button><button type="button" class="link" data-home>Ir para o início</button>
+</form></main>
 
 <main id="lobby" class="screen" hidden><div class="in">
   <span class="pipoca"></span><h1 id="lobbytitle">Mande este código</h1>
@@ -39,22 +45,23 @@
 
 <main id="game" class="screen" hidden>
   <div class="who" id="them"><span class="av"></span><span class="tx"><span class="nm"></span><span class="got"></span></span><span class="dot"></span><span class="st"></span></div>
-  <div id="stage"><div id="board" role="img" aria-label="Tabuleiro de xadrez em 3D"></div><div id="turn" role="status"></div><div id="net" hidden>Reconectando</div><button id="reopen" class="btn sun" hidden>Ver resultado</button></div>
+  <div id="stage"><div id="topbar"><div id="turn" role="status"></div><button id="view"><span class="lb">Ver de cima</span></button></div><div id="boardbox"><div id="board" role="img" aria-label="Tabuleiro de xadrez em 3D"></div></div><div id="net" hidden>Reconectando</div></div>
   <div id="bubble"><span class="pipoca"></span><div id="say" aria-live="polite"></div></div>
   <div class="who" id="mine"><span class="av"></span><span class="tx"><span class="nm"></span><span class="got"></span></span><span id="score" title="Placar"></span></div>
-  <div class="tools"><div id="emos" hidden></div>
-    <button class="btn sun" id="hint"><span>Dica (<span id="hintn">5</span>)</span></button><button class="btn white" id="emo" aria-expanded="false">Reagir</button><button class="btn white" id="view"><span class="lb">Ver de cima</span></button><button class="btn white" id="menu">Menu</button>
+  <div class="tools"><button id="reopen" class="btn sun" hidden>Continuar</button><div id="emos" hidden></div>
+    <button class="btn sun" id="hint"><span>Dica (<span id="hintn">5</span>)</span></button><button class="btn white" id="emo" aria-expanded="false">Reagir</button><button class="btn white" id="undo">Desfazer</button><button class="btn white" id="menu">Menu</button>
   </div>
 </main>
 
 <div id="veil" hidden>
   <div class="modal" id="menubox" role="dialog" aria-modal="true" aria-label="Menu" hidden><h2>Código <span id="gamecode"></span></h2><button class="btn" data-close>Voltar ao jogo</button><button class="btn white share">Mandar o convite de novo</button><button class="btn white mute"></button><button class="btn white" data-home>Sair e continuar depois</button><button class="btn white" id="quit">Desistir da partida</button></div>
   <div class="modal" id="sure" role="dialog" aria-modal="true" aria-label="Desistir" hidden><h2>Desistir da partida?</h2><p>O outro jogador ganha.</p><button class="btn" data-close>Continuar jogando</button><button class="btn red" id="sureyes">Desistir</button></div>
+  <div class="modal" id="askbox" role="dialog" aria-modal="true" aria-label="Pedido para desfazer" hidden><span class="pipoca"></span><h2>Deixa voltar a jogada?</h2><p id="asktext"></p><button class="btn sun" id="askyes">Deixar voltar</button><button class="btn white" id="askno">Agora não</button></div>
   <div class="modal" id="promo" role="dialog" aria-modal="true" aria-label="Promoção" hidden><h2>Seu peão chegou lá!</h2><p>Ele vira o quê?</p><div class="ch"><button class="btn sun" data-p="q"><i>♛&#xFE0E;</i>Dama</button><button class="btn white" data-p="r"><i>♜&#xFE0E;</i>Torre</button><button class="btn white" data-p="b"><i>♝&#xFE0E;</i>Bispo</button><button class="btn white" data-p="n"><i>♞&#xFE0E;</i>Cavalo</button></div><button class="link" data-close>Cancelar</button></div>
   <div class="modal" id="who" role="dialog" aria-modal="true" aria-label="Quem é você" hidden><h2>Quem é você?</h2><p>Esta partida já tem dois jogadores. Se você trocou de aparelho, continue por aqui.</p><div id="whobtns" class="stack"></div><button class="link" data-home>Voltar</button></div>
   <div class="modal" id="end" role="dialog" aria-modal="true" aria-label="Resultado" hidden><span class="pipoca"></span><h2 id="endt"></h2><p id="ends"></p><ul id="rows"></ul><div><div class="endl"><span id="endlvl"></span><span>🔥 <span id="endstreak"></span></span></div><span class="bar" id="endbar"><i></i></span></div><p id="rmnote" hidden></p><button class="btn sun" id="again">Revanche</button><button class="btn white" id="seeboard">Ver o tabuleiro</button><button class="link" data-home>Voltar ao início</button></div>
 </div>
 <div id="confetti"></div><div id="toast" role="status"></div>
-<script type="module" src="app.js?v=a62555ec"></script>
+<script type="module" src="app.js?v=2b6ee034"></script>
 </body>
 </html>

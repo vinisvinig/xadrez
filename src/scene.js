@@ -198,15 +198,19 @@ export class Board3D {
     this.tween(300, t => { if (this.held === o) return; o.position.y = -.04 + ease(t) * .22 + Math.sin(t * Math.PI) * .2; o.rotation.y = r + Math.PI * ease(t); });
   }
   jump(sq) { const o = this.pieces.get(sq); if (o) this.tween(500, t => { o.position.y = -.04 + Math.abs(Math.sin(t * Math.PI * 2)) * .35; }); }
-  // marks: [{sq, kind: 'last' | 'sel' | 'move' | 'dot' | 'ring' | 'take' | 'check' | 'hint'}]
+  // marks: [{sq, kind: 'last' | 'sel' | 'move' | 'dot' | 'ring' | 'take' | 'check' | 'hint' | 'danger' | 'x' | 'line'}]
   mark(list) {
     this.marks.clear();
-    this.mg ||= { tile: new THREE.PlaneGeometry(1, 1), dot: new THREE.CircleGeometry(.2, 28), ring: new THREE.RingGeometry(.37, .49, 36) };
-    const C = { last: [0xd7c6ff, .6], sel: [0xff9a1f, 1], move: [0xffe04a, .8], dot: [0x1b1440, .9], take: [0xff8a7a, .85], ring: [0xc4161c, 1], check: [0xff3b30, .95], hint: [0xff5fb0, .95] };
+    this.mg ||= { tile: new THREE.PlaneGeometry(1, 1), dot: new THREE.CircleGeometry(.2, 28), ring: new THREE.RingGeometry(.37, .49, 36), x: mergeGeometries([1, -1].map(s => new THREE.PlaneGeometry(.14, .8).rotateZ(s * Math.PI / 4))) };
+    const C = { last: [0xd7c6ff, .6], sel: [0xff9a1f, 1], move: [0xffe04a, .8], dot: [0x1b1440, .9], take: [0xff8a7a, .85], ring: [0xc4161c, 1], check: [0xff3b30, .95], hint: [0xff5fb0, .95], danger: [0xff7a00, 1], x: [0xc4161c, 1], line: [0xc4161c, .95] };
     this.mm ||= Object.fromEntries(Object.entries(C).map(([k, [color, opacity]]) => [k, new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false })]));
-    list.forEach(({ sq, kind }, i) => {
-      const o = new THREE.Mesh(this.mg[kind] || this.mg.tile, this.mm[kind]);
-      o.rotation.x = -Math.PI / 2; o.position.copy(sqPos(sq)); o.position.y = kind === 'dot' || kind === 'ring' ? -.02 : -.035; o.renderOrder = i; this.marks.add(o);
+    list.forEach(({ sq, kind, to }, i) => {
+      const o = new THREE.Mesh(kind === 'danger' ? this.mg.ring : this.mg[kind] || this.mg.tile, this.mm[kind]);
+      if (kind === 'line') { // risco no chão, do atacante até o rei
+        const a = sqPos(sq), b = sqPos(to), g = new THREE.Group(); o.scale.set(.16, a.distanceTo(b), 1); o.rotation.x = -Math.PI / 2; o.renderOrder = i;
+        g.add(o); g.position.lerpVectors(a, b, .5).setY(-.015); g.rotation.y = Math.atan2(b.x - a.x, b.z - a.z); this.marks.add(g); return;
+      }
+      o.rotation.x = -Math.PI / 2; o.position.copy(sqPos(sq)); o.position.y = ['dot', 'ring', 'x', 'danger'].includes(kind) ? -.02 : -.035; o.renderOrder = i; this.marks.add(o);
     });
     this.wake();
   }

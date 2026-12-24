@@ -8,7 +8,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 async function derive(code) {
   const base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
   const bits = new Uint8Array(await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('xadrez-dos-primos-v2'), iterations: 150000 }, base, 384));
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('xadrez-dos-primos-v3'), iterations: 150000 }, base, 384));
   const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const topic = 'xdzprimos/' + [...bits.slice(32)].map(b => b.toString(16).padStart(2, '0')).join('');
   return { key, topic };

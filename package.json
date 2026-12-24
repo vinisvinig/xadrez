@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "test": "node build.mjs --test && node tests/partida.mjs",
+    "test": "node build.mjs --test && node tests/coach.mjs && node tests/partida.mjs",
     "build": "node build.mjs"
   },
   "keywords": [],

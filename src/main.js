@@ -1,9 +1,10 @@
 import './style.css';
 import { Room } from './net.js';
 import { Board3D } from './scene.js';
-import { newCode, cleanCode, CODE_LEN, newState, colorOf, replay, validate, merge, outcome, advance } from './state.js';
+import { newCode, cleanCode, CODE_LEN, newState, colorOf, replay, validate, merge, outcome, advance, undoTo, pendingAsk, askUndo, answerUndo } from './state.js';
 import { summarize, award, load, levelOf, streakNow, missions } from './progress.js';
 import { bestMove } from './hint.js';
+import { danger, explainMate } from './coach.js';
 import * as snd from './sound.js';
 import { pipoca } from './pipoca.js';
 
@@ -33,7 +34,7 @@ if (store.get('reset') !== RESET) {
 let myId = store.get('id'); if (!myId) { myId = crypto.randomUUID(); store.set('id', myId); }
 let me = store.get('me') || { name: '', av: 0 };
 let room = null, code = null, S = null, seat = -1, chess = replay([]), shown = null;
-let board = null, sel = null, hintSq = null, lastSeen = 0, online = false, everFull = false, notFound = 0, beat = 0, ended = false;
+let board = null, sel = null, hintSq = null, dangerSq = null, mateMarks = null, lastSeen = 0, online = false, everFull = false, notFound = 0, beat = 0, ended = false;
 
 /* ---------- telas ---------- */
 const show = id => { $('#toast').classList.remove('on'); document.querySelectorAll('.screen').forEach(e => { e.hidden = e.id !== id; }); document.body.dataset.screen = id; };
@@ -57,15 +58,26 @@ function home() {
   $('#resume').hidden = !(saved && saved.seats[1] && !outcome(saved));
   $('#resume').onclick = () => enter(last, false);
 }
-const avs = $('#avatars');
-AV.forEach((a, i) => {
+const pickers = [...document.querySelectorAll('.avatars')];
+pickers.forEach(avs => AV.forEach((a, i) => {
   const b = document.createElement('button'); b.type = 'button'; b.textContent = a; b.setAttribute('aria-label', 'Avatar ' + (i + 1));
   b.setAttribute('aria-pressed', i === me.av);
-  b.onclick = () => { me.av = i; store.set('me', me); [...avs.children].forEach((c, j) => c.setAttribute('aria-pressed', j === i)); snd.play('tap'); };
+  b.onclick = () => { me.av = i; store.set('me', me); pickers.forEach(p => [...p.children].forEach((c, j) => c.setAttribute('aria-pressed', j === i))); snd.play('tap'); };
   avs.append(b);
-});
+}));
 $('#name').value = me.name;
 $('#name').oninput = e => { me.name = e.target.value.trim().slice(0, 14); store.set('me', me); $('#name').classList.remove('bad'); };
+$('#name').onkeydown = e => { if (e.key === 'Enter') (cleanCode($('#code').value).length === CODE_LEN ? $('#join') : $('#create')).click(); };
+// quem abre o link do convite vê só o que precisa pra entrar
+function invite(c) {
+  show('invite'); $('#invcode').textContent = c; $('#invname').value = me.name; $('#invname').focus();
+  $('#inviteform').onsubmit = e => {
+    e.preventDefault(); me.name = $('#invname').value.trim().slice(0, 14);
+    if (!me.name) { $('#invname').classList.add('bad'); $('#invname').focus(); toast('Escreve seu nome primeiro'); return; }
+    store.set('me', me); $('#name').value = me.name; snd.play('tap'); enter(c, false);
+  };
+}
+$('#invname').oninput = () => $('#invname').classList.remove('bad');
 const named = () => { if (me.name) return true; $('#name').classList.add('bad'); $('#name').focus(); toast('Escreve seu nome primeiro'); return false; };
 $('#create').onclick = () => { if (named()) { snd.play('tap'); enter(newCode(), true); } };
 $('#joinform').onsubmit = e => {
@@ -114,6 +126,7 @@ function onState(raw) {
   let next = S ? merge(S, inc) : inc;
   if (next.seats[0] && !next.seats[1] && next.seats[0].id !== myId && me.name) next = { ...next, seats: [next.seats[0], mySeat()] };
   next = advance(next);
+  const mineAsked = S && pendingAsk(S)?.by === seat ? S : null;
   const differs = JSON.stringify(next) !== JSON.stringify(inc);
   S = next; findSeat(); persist();
   if (differs) room?.publish();
@@ -123,6 +136,10 @@ function onState(raw) {
     return;
   }
   render();
+  if (mineAsked && next.g === mineAsked.g && !pendingAsk(next)) {
+    const who = next.seats[1 - seat].name;
+    if (next.u > mineAsked.u) { say(`${who} deixou! Pode jogar de novo.`); snd.play('start'); } else if (next.moves.length === mineAsked.moves.length) say(`${who} não quis voltar dessa vez. Bora jogar!`);
+  }
 }
 function askWho() {
   if (!$('#who').hidden) return;
@@ -156,10 +173,10 @@ function render() {
   const key = S.g + ':' + seat, prev = shown;
   const step = prev && prev.key === key && S.moves.length === prev.n + 1;
   chess = replay(S.moves);
-  if (!prev || prev.key !== key) { ended = false; board.setPosition(chess.board()); board.resize(); board.view(mine, false); $('#view .lb').textContent = 'Ver de cima'; hintsLeft(); modal(null); say(prev && prev.key !== key ? 'Revanche! As cores trocaram.' : S.moves.length ? (chess.turn() === mine ? 'De volta! É a sua vez.' : `De volta! É a vez de ${other.name}.`) : mine === 'w' ? 'Você é das claras e começa!' : 'Você é das roxas. Espera a vez!'); if (prev?.key !== key) snd.play('start'); }
+  if (!prev || prev.key !== key) { ended = false; board.setPosition(chess.board()); board.resize(); board.view(mine, false); $('#view .lb').textContent = 'Ver de cima'; mateMarks = null; dangerSq = null; $('#reopen').hidden = true; hintsLeft(); modal(null); say(prev && prev.key !== key ? 'Revanche! As cores trocaram.' : S.moves.length ? (chess.turn() === mine ? 'De volta! É a sua vez.' : `De volta! É a vez de ${other.name}.`) : mine === 'w' ? 'Você é das claras e começa!' : 'Você é das roxas. Espera a vez!'); if (prev?.key !== key) snd.play('start'); }
   if (step) { const m = chess.history({ verbose: true }).at(-1); board.move(m); react(m, m.color === mine); }
   else if (prev && prev.key === key && prev.n !== S.moves.length) board.setPosition(chess.board());
-  if (!prev || prev.key !== key || prev.n !== S.moves.length) { sel = null; hintSq = null; }
+  if (!prev || prev.key !== key || prev.n !== S.moves.length) { sel = null; hintSq = null; if (!step) dangerSq = null; }
   shown = { key, n: S.moves.length };
 
   for (const [el, p, c] of [['#them', other, mine === 'w' ? 'b' : 'w'], ['#mine', self, mine]]) {
@@ -174,6 +191,13 @@ function render() {
   $('#turn').textContent = o ? 'Fim de jogo' : my ? 'Sua vez!' : `Vez de ${other.name}`; $('#turn').classList.toggle('my', my);
   $('#hint').disabled = !my || !hintN(); $('#quit').hidden = !!o;
   document.title = my ? 'Sua vez! Xadrez dos Primos' : 'Xadrez dos Primos';
+  const ask = pendingAsk(S), asked = ask?.by === seat;
+  $('#undo').disabled = !!o || !!ask || undoTo(S, seat) === null; $('#undo').textContent = asked ? 'Pedido feito' : 'Desfazer';
+  if (ask && !asked) {
+    const m = chess.history({ verbose: true })[ask.to];
+    $('#asktext').textContent = `${other.name} quer desfazer: ${THE[m.piece]} foi de ${m.from} para ${m.to}.`;
+    if ($('#askbox').hidden) { modal('askbox'); snd.play('pop'); }
+  } else if (!$('#askbox').hidden) modal(null);
   marks(); presence();
   if (o) finish(o, step ? 1300 : 300); 
 }
@@ -182,6 +206,8 @@ function marks() {
   const L = [], last = S.moves.at(-1);
   if (last) L.push({ sq: last.slice(0, 2), kind: 'last' }, { sq: last.slice(2, 4), kind: 'last' });
   if (chess.isCheck()) L.push({ sq: chess.findPiece({ type: 'k', color: chess.turn() })[0], kind: 'check' });
+  if (mateMarks) L.push(...mateMarks);
+  if (dangerSq && !sel) L.push({ sq: dangerSq, kind: 'danger' });
   if (hintSq) hintSq.forEach(sq => L.push({ sq, kind: 'hint' }));
   if (sel) {
     L.push({ sq: sel, kind: 'sel' });
@@ -214,17 +240,33 @@ function play(from, to, legal) {
   modal('promo');
 }
 function react(m, mine) {
-  const who = S.seats[1 - seat].name;
-  const chk = chess.isCheck() && !chess.isCheckmate();
+  const who = S.seats[1 - seat].name, side = colorOf(S, seat), log = chess.history({ verbose: true });
+  const chk = chess.isCheck() && !chess.isCheckmate(), over = chess.isGameOver(), castle = /[kq]/.test(m.flags);
   if (m.captured) {
     snd.play('capture'); navigator.vibrate?.(mine ? 30 : 60);
     if (mine) fly('+' + VAL[m.captured], false);
-    say(mine ? `Nhac! Você capturou ${THE[m.captured]}.` : `${who} capturou ${THE[m.captured]}.`);
   } else snd.play('move');
-  if (m.promotion) say(mine ? `Seu peão virou ${NAMES[m.promotion]}!` : `O peão de ${who} virou ${NAMES[m.promotion]}!`);
-  else if (/[kq]/.test(m.flags)) say(mine ? 'Roque! Rei protegido.' : `${who} fez o roque.`);
-  if (chk) { snd.play('check'); say(mine ? 'Xeque! O rei de lá está em perigo.' : 'Xeque! Proteja seu rei.'); }
-  else if (!m.captured && !m.promotion && !/[kq]/.test(m.flags)) say(mine ? ['Boa! Agora é esperar.', 'Jogada feita!', 'Hmm, gostei dessa.', 'Mandou bem!'][S.moves.length >> 1 & 3] : `${who} moveu ${THE[m.piece]}. Sua vez!`);
+  if (chk) snd.play('check');
+  // Perigo pra mim depois desta jogada. Elogio só quando a jogada merece.
+  const risk = over ? null : danger(chess.fen(), side);
+  dangerSq = risk?.square || null;
+  const undo = ' Se quiser, toque em Desfazer.';
+  if (mine) {
+    const did = m.captured ? `Você capturou ${THE[m.captured]}` : m.promotion ? `Seu peão virou ${NAMES[m.promotion]}` : chk ? 'Xeque' : '';
+    if (risk?.mate) return say(`Cuidado! ${who} pode dar xeque-mate agora.${undo}`);
+    if (risk) return say(`${did ? did + ', mas' : 'Cuidado!'} ${did ? THE[risk.type] : THE[risk.type][0].toUpperCase() + THE[risk.type].slice(1)} ficou em perigo.${undo}`);
+    if (chk) return say('Xeque! O rei de lá está em perigo.');
+    if (did) return say(`Nhac! ${did}.`.replace(/^Nhac! (?!Você)/, ''));
+    if (castle) return say('Roque! Rei protegido.');
+    const before = log.length > 1 ? danger(m.before, side) : null;
+    if (before) return say(before.mate ? 'Boa! Você escapou do xeque-mate.' : `Boa! Você salvou ${THE[before.type]}.`);
+    return say(`Jogada feita. Agora é ${who}.`);
+  }
+  const what = m.captured ? `${who} capturou ${THE[m.captured]}.` : m.promotion ? `O peão de ${who} virou ${NAMES[m.promotion]}!` : castle ? `${who} fez o roque.` : `${who} moveu ${THE[m.piece]}.`;
+  if (chk) return say('Xeque! Proteja seu rei.');
+  if (risk?.mate) return say(`${what} Cuidado: tem ameaça de xeque-mate!`);
+  if (risk) return say(`${what} Cuidado: ${THE[risk.type]} está em perigo!`);
+  say(`${what} Sua vez!`);
 }
 function say(t) { const e = $('#say'); e.textContent = t; const p = $('#bubble'); p.classList.remove('bop'); void p.offsetWidth; p.classList.add('bop'); }
 function fly(t, them) { const e = document.createElement('span'); e.className = 'fly' + (them ? ' them' : ''); e.textContent = t; e.setAttribute('aria-hidden', 'true'); $('#stage').append(e); setTimeout(() => e.remove(), 1900); }
@@ -246,6 +288,14 @@ $('#hint').onclick = async () => {
 $('#view').onclick = () => { if (board && S) { const top = board.moved ? board.top : !board.top; board.view(colorOf(S, seat), top); $('#view .lb').textContent = top ? 'Ver em 3D' : 'Ver de cima'; } };
 EMO.forEach((e, i) => { const b = document.createElement('button'); b.textContent = e; b.setAttribute('aria-label', 'Mandar ' + e); b.onclick = () => { room?.event({ k: 'emo', i: seat, e: i }); fly(e, false); snd.play('pop'); $('#emos').hidden = true; $('#emo').setAttribute('aria-expanded', false); }; $('#emos').append(b); });
 $('#emo').onclick = () => { const h = $('#emos').hidden = !$('#emos').hidden; $('#emo').setAttribute('aria-expanded', !h); };
+$('#undo').onclick = () => {
+  if (!S || pendingAsk(S) || undoTo(S, seat) === null) return;
+  const away = Date.now() - lastSeen >= 22000, who = S.seats[1 - seat].name;
+  sel = null; board.select(null); commit(askUndo(S, seat)); snd.play('pop');
+  say(away ? `Pedido guardado. ${who} responde quando voltar.` : `Pedi pra ${who} deixar você voltar a jogada.`);
+};
+const answer = yes => { modal(null); if (!S || pendingAsk(S)?.by !== 1 - seat) return; commit(answerUndo(S, yes)); say(yes ? 'Jogada desfeita. Que gentileza!' : 'Combinado, a jogada fica.'); };
+$('#askyes').onclick = () => answer(true); $('#askno').onclick = () => answer(false);
 $('#menu').onclick = () => { $('#gamecode').textContent = code; modal('menubox'); };
 $('#quit').onclick = () => modal('sure');
 $('#sureyes').onclick = () => { modal(null); if (!outcome(S, chess)) commit({ ...S, res: seat }); };
@@ -262,24 +312,40 @@ function finish(o, wait) {
   if (ended) return; ended = true;
   const won = o.winner === seat, draw = o.winner === null, mine = colorOf(S, seat);
   const sum = summarize(chess.history({ verbose: true }), mine, won, draw), res = award(store, `${code}:${S.g}:${S.first}`, sum);
-  const at = shown.key;
-  setTimeout(() => {
+  const at = shown.key, who = S.seats[1 - seat].name;
+  const open = () => {
     if (!S || shown?.key !== at) return;
-    const who = S.seats[1 - seat].name;
+    $('#reopen').hidden = true;
     $('#endt').textContent = won ? 'Você venceu!' : draw ? 'Empate!' : 'Quase!';
     $('#ends').textContent = { mate: won ? 'Xeque-mate! O rei não tinha pra onde fugir.' : `${who} deu xeque-mate. Na próxima é sua!`, afogado: 'Rei afogado: ninguém tinha jogada.', material: 'Sobraram poucas peças pra dar mate.', 'repetição': 'A mesma posição apareceu três vezes.', '50 lances': 'Muitas jogadas sem captura.', desistiu: won ? `${who} desistiu da partida.` : 'Você desistiu desta.' }[o.why];
     $('#rows').replaceChildren(...[...sum.rows, ...res.bonus].map(([t, n]) => { const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = t; b.textContent = '+' + n; li.append(a, b); return li; }));
     const l = levelOf(res.p.xp);
     $('#endlvl').textContent = res.up ? `Subiu para o nível ${l.level}!` : `Nível ${l.level}`; $('#endbar').style.setProperty('--v', 0);
-    $('#endstreak').textContent = `${streakNow(res.p)} ${streakNow(res.p) === 1 ? 'dia' : 'dias'} seguidos`.replace(/^1 dia seguidos/, '1 dia de sequência');
+    $('#endstreak').textContent = streakNow(res.p) === 1 ? '1 dia de sequência' : `${streakNow(res.p)} dias seguidos`;
     modal('end'); $('#end').dataset.r = won ? 'won' : draw ? 'draw' : 'lost';
     requestAnimationFrame(() => requestAnimationFrame(() => $('#endbar').style.setProperty('--v', l.into / l.need)));
+  };
+  setTimeout(() => {
+    if (!S || shown?.key !== at) return;
     snd.play(won ? 'win' : draw ? 'start' : 'lose'); if (won) confetti();
+    if (o.why === 'mate') teachMate(won); else open();
   }, wait);
+  $('#reopen').onclick = () => { snd.play('tap'); open(); };
+}
+// Mostra no tabuleiro por que é mate; o resultado só abre quando a pessoa tocar em Continuar.
+function teachMate(won) {
+  const x = explainMate(chess), who = S.seats[1 - seat].name, king = won ? `o rei de ${who}` : 'seu rei', a = x.by[0];
+  mateMarks = [...x.by.flatMap(b => [{ sq: b.square, kind: 'take' }, { sq: b.square, to: x.king, kind: 'line' }]), ...x.blocked.map(sq => ({ sq, kind: 'x' }))];
+  marks(); board.jump(a.square);
+  const he = /^[a]\s/.test(THE[a.type]) ? 'ela' : 'ele';
+  let t = `Xeque-mate! ${THE[a.type][0].toUpperCase() + THE[a.type].slice(1)} ataca ${king}`;
+  if (x.by.length > 1) t += `, junto com ${THE[x.by[1].type]}`;
+  t += x.guard ? `, e ${x.guard.by === 'k' ? 'o outro rei' : THE[x.guard.by]} protege ${he}.` : '. Ninguém consegue capturar nem bloquear.';
+  t += x.blocked.length ? ' As casas com X também estão atacadas.' : ' Em volta não sobrou casa livre.';
+  say(t); $('#reopen').hidden = false;
 }
 $('#again').onclick = () => { if (!S) return; const rm = [...S.rm]; rm[seat] = true; commit({ ...S, rm }); };
 $('#seeboard').onclick = () => { modal(null); $('#reopen').hidden = false; };
-$('#reopen').onclick = () => { $('#reopen').hidden = true; if (S && outcome(S, chess)) modal('end'); };
 function confetti() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const box = $('#confetti'), C = ['#ffc93c', '#ff6b5e', '#4fb37b', '#7a63e8', '#3fa9f5'];
@@ -297,14 +363,14 @@ document.querySelectorAll('.share').forEach(b => { b.onclick = async () => {
 }; });
 $('#bigcode').onclick = () => copy(code, 'Código copiado!');
 
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#veil').hidden && $('#end').hidden && $('#who').hidden) modal(null); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#veil').hidden && $('#end').hidden && $('#who').hidden && $('#askbox').hidden) modal(null); });
 addEventListener('hashchange', boot);
 function boot() {
   const c = cleanCode(location.hash.slice(1));
   if (c === code && code) return;
   if (S || room) leave();
   home();
-  if (c.length === CODE_LEN) { $('#code').value = c; if (me.name) enter(c, false); else { $('#name').focus(); toast('Escreve seu nome pra entrar na partida'); } }
+  if (c.length === CODE_LEN) { $('#code').value = c; if (me.name) enter(c, false); else invite(c); }
 }
 document.fonts?.load('700 40px "Baloo 2"').finally(boot);
 if (__DEBUG__) window.__x = { screen: s => board.screen(s), get S() { return S; }, get seat() { return seat; }, get board() { return board; }, get room() { return room; } };

@@ -66,6 +66,14 @@ try {
   await a.evaluate(async () => { const r = __x.room; r.clients.forEach(c => { c.removeAllListeners('message'); }); r.hiddenAt = Date.now() - 5000; document.dispatchEvent(new Event('visibilitychange')); });
   const n0 = await b.evaluate(() => __x.S.moves.length), turnB = await b.evaluate(() => /Sua vez/.test(document.querySelector('#turn').textContent));
   if (turnB) { await mv(b, b === w ? 'a2a3' : 'a6a5'); await ply(a, n0 + 1); }
+  // pedir para voltar: recusar e depois aceitar
+  const len = p => p.evaluate(() => __x.S.moves.length); const n1 = await len(a);
+  await a.click('#undo'); await b.waitForSelector('#askbox:not([hidden])'); await shot(b, '13-pedido'); await b.click('#askno');
+  await a.waitForFunction(() => /não quis/.test(document.querySelector('#say').textContent)); assert.equal(await len(a), n1);
+  await a.click('#undo'); await b.waitForSelector('#askbox:not([hidden])'); await b.click('#askyes');
+  await a.waitForFunction(n => __x.S.moves.length < n, n1); await a.waitForFunction(() => /deixou/.test(document.querySelector('#say').textContent));
+  const n2 = await len(a); assert(n1 - n2 === 1 || n1 - n2 === 2); assert.equal(await moves(a), await moves(b)); assert(await a.evaluate(() => /Sua vez/.test(document.querySelector('#turn').textContent)), 'volta a ser a vez de quem pediu');
+  await b.reload(); await b.waitForFunction(n => window.__x?.S?.moves.length === n, n2); await a.waitForTimeout(1600); assert.equal(await len(a), n2, 'jogada desfeita não ressuscita');
   // desistir
   await k.click('#menu'); await k.click('#quit'); await k.click('#sureyes'); for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])');
   assert.equal(await w.textContent('#endt'), 'Você venceu!'); assert.equal(await k.textContent('#endt'), 'Quase!'); await shot(w, '8-venceu');
@@ -82,10 +90,16 @@ try {
   await w.click('#menu'); await w.click('#quit'); await w.click('#sureyes'); for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])');
   await a.click('#again'); await b.click('#again'); for (const p of [a, b]) await p.waitForFunction(() => __x.S.g === 2);
   [w, k] = await sides(); const g3 = 'f2f3 e7e5 g2g4 d8h4'.split(' '); for (let i = 0; i < 4; i++) { await mv(i % 2 ? k : w, g3[i]); await ply(i % 2 ? w : k, i + 1); }
-  for (const p of [a, b]) await p.waitForSelector('#end:not([hidden])'); assert.match(await k.textContent('#ends'), /Xeque-mate/); await shot(w, '11-mate');
+  for (const p of [a, b]) { await p.waitForSelector('#reopen:not([hidden])'); assert(await p.isHidden('#end'), 'explica antes do resultado'); assert.match(await p.textContent('#say'), /Xeque-mate! A dama ataca/); }
+  await shot(a, '14-explica-cel'); await shot(b, '14-explica-pc'); for (const p of [a, b]) { await p.click('#reopen'); await p.waitForSelector('#end:not([hidden])'); } assert.match(await k.textContent('#ends'), /Xeque-mate/); await shot(w, '11-mate');
   await a.click('#end [data-home]'); await shot(a, '12-home-xp'); assert.notEqual(await a.textContent('#xptext'), '0 de 100 XP');
   const over = await a.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert(over <= 0, 'sem rolagem lateral');
   // código que não existe
   await a.fill('#code', 'ZZZZZ'); await a.click('#joinform button'); await a.waitForSelector('#nofind:not([hidden])');
+  // convite: quem abre o link vê só a tela de entrar
+  const d = await dev('convidado', { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }), e = await dev('dono', { viewport: { width: 1000, height: 700 } });
+  await e.goto(URL0); await e.fill('#name', 'Dono'); await e.keyboard.press('Enter'); await e.waitForSelector('#lobby:not([hidden])'); const c2 = await e.textContent('#bigcode');
+  await d.goto(URL0 + '#' + c2); await d.waitForSelector('#invite:not([hidden])'); assert(await d.isHidden('#create')); await shot(d, '15-convite');
+  await d.fill('#invname', 'Convidado'); await d.keyboard.press('Enter'); for (const p of [d, e]) await p.waitForSelector('#game:not([hidden])'); await d.waitForTimeout(300); await shot(d, '16-jogo-pequeno');
   const real = errs.filter(e => !/ERR_INTERNET_DISCONNECTED|WebSocket/.test(e)); assert.deepEqual(real, []); console.log('OK: tudo passou');
 } catch (e) { console.error(e, errs); process.exitCode = 1; } finally { await br.close(); process.exit(); }

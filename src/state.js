@@ -17,6 +17,7 @@ export const cleanCode = s => String(s).toUpperCase().split('').filter(c => ALPH
 export const newState = (seat) => ({
   g: 0, first: crypto.getRandomValues(new Uint8Array(1))[0] & 1, seats: [seat, null],
   moves: [], res: null, rm: [false, false], score: [0, 0],
+  u: 0, ask: null, done: 0, // jogadas desfeitas, pedido de voltar e último pedido respondido
 });
 
 // índice (0/1) do jogador que está com as brancas
@@ -41,7 +42,10 @@ export function validate(s) {
     replay(s.moves);
     if (s.res !== null && s.res !== 0 && s.res !== 1) return null;
     if (!s.score.every(n => Number.isFinite(n) && n >= 0) || s.score.length !== 2) return null;
-    return { g: s.g, first: s.first, seats: s.seats.map(cleanSeat), moves: [...s.moves], res: s.res, rm: [!!s.rm[0], !!s.rm[1]], score: [...s.score] };
+    const { u = 0, ask = null, done = 0 } = s, count = n => Number.isInteger(n) && n >= 0;
+    if (!count(u) || !count(done)) return null;
+    if (ask !== null && !(count(ask.q) && count(ask.n) && count(ask.to) && ask.to < ask.n && (ask.by === 0 || ask.by === 1))) return null;
+    return { g: s.g, first: s.first, seats: s.seats.map(cleanSeat), moves: [...s.moves], res: s.res, rm: [!!s.rm[0], !!s.rm[1]], score: [...s.score], u, ask: ask && { q: ask.q, by: ask.by, n: ask.n, to: ask.to }, done };
   } catch { return null; }
 }
 
@@ -51,15 +55,19 @@ const pickSeat = (a, b) => {
   return a.t < b.t || (a.t === b.t && a.id < b.id) ? a : b; // pessoas diferentes: quem chegou antes
 };
 
+const pickAsk = (a, b) => (!a || !b ? a || b : a.q !== b.q ? (a.q > b.q ? a : b) : a.by <= b.by ? a : b);
+
 export function merge(a, b) {
   const seats = [pickSeat(a.seats[0], b.seats[0]), pickSeat(a.seats[1], b.seats[1])];
   if (a.g !== b.g) return { ...(a.g > b.g ? a : b), seats };
-  const longer = a.moves.length !== b.moves.length ? (a.moves.length > b.moves.length ? a : b)
+  // jogada desfeita vale mais que lista comprida, senão a jogada antiga voltaria
+  const longer = a.u !== b.u ? (a.u > b.u ? a : b) : a.moves.length !== b.moves.length ? (a.moves.length > b.moves.length ? a : b)
     : (a.moves.join() <= b.moves.join() ? a : b);
   return {
     g: a.g, first: a.first, seats, moves: longer.moves,
     res: a.res === null ? b.res : b.res === null ? a.res : Math.min(a.res, b.res),
     rm: [a.rm[0] || b.rm[0], a.rm[1] || b.rm[1]], score: a.score,
+    u: Math.max(a.u, b.u), ask: pickAsk(a.ask, b.ask), done: Math.max(a.done, b.done),
   };
 }
 
@@ -80,5 +88,11 @@ export function advance(s) {
   const o = outcome(s);
   if (!o) return { ...s, rm: [false, false] };
   const score = o.winner === null ? s.score : s.score.map((n, i) => n + (i === o.winner ? 1 : 0));
-  return { ...s, g: s.g + 1, moves: [], res: null, rm: [false, false], score };
+  return { ...s, g: s.g + 1, moves: [], res: null, rm: [false, false], score, u: 0, ask: null, done: 0 };
 }
+
+// Voltar jogada: desfaz até antes do último lance de quem pediu.
+export const undoTo = (s, i) => { const n = s.moves.length, mine = colorOf(s, i) === 'w' ? 0 : 1, last = (n - 1) % 2 === mine ? n - 1 : n - 2; return last >= 0 ? last : null; };
+export const pendingAsk = s => (s.ask && s.ask.q > s.done && s.ask.n === s.moves.length && !outcome(s) ? s.ask : null);
+export const askUndo = (s, i) => ({ ...s, ask: { q: Math.max(s.done, s.ask?.q || 0) + 1, by: i, n: s.moves.length, to: undoTo(s, i) } });
+export const answerUndo = (s, yes) => (yes ? { ...s, moves: s.moves.slice(0, s.ask.to), u: s.u + 1, done: s.ask.q } : { ...s, done: s.ask.q });
